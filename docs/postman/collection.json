@@ -1,0 +1,442 @@
+{
+  "info": {
+    "_postman_id": "6f1d2c1e-8a41-4c43-9d57-0a6b1c2e7f01",
+    "name": "OpsAgent - Agent Harness",
+    "description": "Requests for the four OpsAgent endpoints: POST /runs, GET /runs/{run_id}, GET /runs/{run_id}/trace and POST /runs/{run_id}/approvals/{approval_id}.\n\nThe server must run with LLM_PROVIDER=mock (the default) so that results are deterministic and the test scripts pass. Start it with `agent serve` (or `uvicorn app.main:app`) and select the \"OpsAgent - local\" environment. Run the requests in order (or use the Collection Runner): requests 1 to 7 pass ids to each other through the environment variables runId, approvalId, rejectRunId and rejectApprovalId.\n\nThere is no authentication. Swagger UI is at {{baseUrl}}/docs.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "1. Create run (needs approval)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/runs",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "runs"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"objective\": \"notification-worker is down, open an incident\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "description": "Runs the agent until it pauses for approval. Saves runId and approvalId."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "const run = pm.response.json();",
+              "pm.test('status is WAITING_APPROVAL', () => pm.expect(run.status).to.eql('WAITING_APPROVAL'));",
+              "pm.test('pending approval is create_incident', () => {",
+              "  pm.expect(run.pending_approval).to.be.an('object');",
+              "  pm.expect(run.pending_approval.tool).to.eql('create_incident');",
+              "  pm.expect(run.pending_approval.arguments).to.have.property('severity');",
+              "});",
+              "pm.environment.set('runId', run.id);",
+              "pm.environment.set('approvalId', run.pending_approval.id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Get run",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/runs/{{runId}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "runs",
+            "{{runId}}"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "const run = pm.response.json();",
+              "pm.test('same run, still waiting', () => {",
+              "  pm.expect(run.id).to.eql(pm.environment.get('runId'));",
+              "  pm.expect(run.status).to.eql('WAITING_APPROVAL');",
+              "  pm.expect(run.pending_approval.id).to.eql(pm.environment.get('approvalId'));",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Get trace",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/runs/{{runId}}/trace",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "runs",
+            "{{runId}}",
+            "trace"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "const t = pm.response.json();",
+              "const types = t.steps.map(s => s.type);",
+              "pm.test('has messages and steps', () => {",
+              "  pm.expect(t.run_id).to.eql(pm.environment.get('runId'));",
+              "  pm.expect(t.messages).to.be.an('array').that.is.not.empty;",
+              "  pm.expect(t.steps).to.be.an('array').that.is.not.empty;",
+              "});",
+              "pm.test('trace shows the tool calls and the approval request', () => {",
+              "  pm.expect(types).to.include.members(['execution_created', 'llm_decision', 'tool_call', 'tool_result', 'approval_requested']);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Approve -> COMPLETED",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/runs/{{runId}}/approvals/{{approvalId}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "runs",
+            "{{runId}}",
+            "approvals",
+            "{{approvalId}}"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"decision\": \"approve\",\n  \"reason\": \"confirmed by on-call\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "const run = pm.response.json();",
+              "pm.test('status is COMPLETED', () => pm.expect(run.status).to.eql('COMPLETED'));",
+              "pm.test('incident was created', () => pm.expect(run.final_answer).to.include('INC-'));",
+              "pm.test('no pending approval left', () => pm.expect(run.pending_approval).to.be.null);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Approve again -> 409",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/runs/{{runId}}/approvals/{{approvalId}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "runs",
+            "{{runId}}",
+            "approvals",
+            "{{approvalId}}"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"decision\": \"approve\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 409 (already resolved)', () => pm.response.to.have.status(409));",
+              "pm.test('detail explains why', () => pm.expect(pm.response.json().detail).to.include('already resolved'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "6. Create second run (needs approval)",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/runs",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "runs"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"objective\": \"notification-worker is down, open an incident\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "description": "Second run, to be rejected. Saves rejectRunId and rejectApprovalId."
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "const run = pm.response.json();",
+              "pm.test('status is WAITING_APPROVAL', () => pm.expect(run.status).to.eql('WAITING_APPROVAL'));",
+              "pm.environment.set('rejectRunId', run.id);",
+              "pm.environment.set('rejectApprovalId', run.pending_approval.id);"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "7. Reject -> REJECTED",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/runs/{{rejectRunId}}/approvals/{{rejectApprovalId}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "runs",
+            "{{rejectRunId}}",
+            "approvals",
+            "{{rejectApprovalId}}"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"decision\": \"reject\",\n  \"reason\": \"not customer facing\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "const run = pm.response.json();",
+              "pm.test('status is REJECTED', () => pm.expect(run.status).to.eql('REJECTED'));",
+              "pm.test('the reason is kept and no action was taken', () => {",
+              "  pm.expect(run.final_answer).to.include('not customer facing');",
+              "  pm.expect(run.final_answer).to.include('No action was taken');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "8. Invalid body -> 422",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/runs",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "runs"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"objective\": \"x\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 422 (objective too short)', () => pm.response.to.have.status(422));",
+              "pm.test('error points at objective', () => pm.expect(JSON.stringify(pm.response.json().detail)).to.include('objective'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "9. Unknown run -> 404",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/runs/exec_does_not_exist",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "runs",
+            "exec_does_not_exist"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 404', () => pm.response.to.have.status(404));",
+              "pm.test('detail', () => pm.expect(pm.response.json().detail).to.eql('execution not found'));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "10. Run without approval -> COMPLETED",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/runs",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "runs"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"objective\": \"check payments-api\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200', () => pm.response.to.have.status(200));",
+              "const run = pm.response.json();",
+              "pm.test('status is COMPLETED without any approval', () => {",
+              "  pm.expect(run.status).to.eql('COMPLETED');",
+              "  pm.expect(run.pending_approval).to.be.null;",
+              "});",
+              "pm.test('both read tools ran', () => pm.expect(run.tool_calls).to.eql(2));",
+              "pm.test('answer contains the service status', () => pm.expect(run.final_answer).to.include('payments-api'));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
