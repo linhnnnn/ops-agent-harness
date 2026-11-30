@@ -1,0 +1,18 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# local databases
+*.db
+*.db-journal
+
+# secrets
+.env
+
+# macOS
+.DS_Store
